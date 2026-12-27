@@ -1,0 +1,86 @@
+# Desktop Environment Sentinel
+
+桌面环境哨兵：ESP32 联网环境监测与告警终端。固件当前先实现断网也能独立运行的本地闭环，随后在同一工程内加入本地网页/WebSocket 和 MQTT。
+
+## 开发与烧录软件
+
+本项目使用 **VS Code + PlatformIO IDE Extension**，固件框架为 Arduino-ESP32。
+
+- 工程文件：`platformio.ini`
+- 板型：`esp32dev`，对应常见的 30 针 ESP32 DevKit 布局
+- 入口：`src/main.cpp`
+- 原因：Arduino-ESP32 框架要求 C++ 的 `setup()` / `loop()` 入口；各业务功能已拆成独立 C++ 模块
+- 串口波特率：115200
+
+PlatformIO 已安装在本机，即使命令行未配置 `pio` 别名，也可以直接使用：
+
+```powershell
+C:\Users\Elric\.platformio\penv\Scripts\platformio.exe run
+C:\Users\Elric\.platformio\penv\Scripts\platformio.exe run --target upload
+C:\Users\Elric\.platformio\penv\Scripts\platformio.exe device monitor --baud 115200
+```
+
+也可以将本目录作为文件夹在 VS Code 中打开，再使用底部 PlatformIO 的 Build、Upload、Monitor 按钮。
+
+## 当前已实现
+
+- SHT3x 周期读取温度与湿度，读取失败时保留明确的无效状态
+- GPIO34 光照 AO 相对百分比采样，按 0～3.3 V 归一化并限制在 0～100%
+- OLED 实时数据、阈值设置、告警状态和网络状态四个页面
+- 4×4 矩阵键盘非阻塞逐列扫描、25 ms 去抖和单次按下事件
+- 温度、湿度和光照上限报警，各自使用回差退出
+- GPIO17 经 S8050 驱动蜂鸣器；报警确认或全局静音后停止鸣响
+- 新告警进入时自动取消旧确认，必须重新确认
+- 阈值和静音状态存入 ESP32 NVS
+- 采样、显示和键盘循环不依赖长阻塞延时
+
+## 键盘操作
+
+默认按键排列：
+
+```text
+1  2  3  A
+4  5  6  B
+7  8  9  C
+*  0  #  D
+```
+
+- `A` / `D`：上一页 / 下一页
+- 实时数据和告警页：`*` 切换静音，`#` 确认当前告警
+- 阈值页：`B` 选择下一项，数字键输入，`*` 删除一位，`#` 保存，`C` 取消输入
+- 阈值页当前按整数输入；网页接入后可在同一配置结构中保存小数阈值
+
+## 默认阈值
+
+以下只是首次启动的工程默认值，应在烧录后通过键盘或网页按实际环境设置：
+
+- 温度上限：35°C，回差 1°C
+- 湿度上限：80%，回差 5%
+- 光照上限：85%，回差 10%
+
+## 目录结构
+
+```text
+desktop-env-sentinel/
+├── platformio.ini
+├── include/
+│   ├── app_types.h
+│   └── board_pins.h
+├── src/
+│   ├── main.cpp
+│   ├── config_store.*
+│   ├── sensor_service.*
+│   ├── display_service.*
+│   ├── keypad_service.*
+│   └── alarm_controller.*
+└── docs/
+    └── WIRING.md
+```
+
+## 下一步
+
+1. 用实物核对 OLED、SHT3x、矩阵键盘和三极管引脚。
+2. 接入 WiFi、本地 HTTP/WebSocket、NTP 与共享 JSON 状态。
+3. 接入 MQTT 遥测、命令、retained 在线状态和 LWT。
+4. 验证断网恢复、两端状态同步以及采样不被重连阻塞。
+
