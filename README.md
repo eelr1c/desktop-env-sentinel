@@ -35,6 +35,8 @@ C:\Users\Elric\.platformio\penv\Scripts\platformio.exe device monitor --baud 115
 - 采样、显示和键盘循环不依赖长阻塞延时
 - WiFi 非阻塞连接、15 秒单次超时、5～30 秒指数退避和断线自动重连
 - OLED 网络页显示 WiFi 状态、局域网 IP、RSSI，并为 MQTT 和本地 WebSocket 保留状态位置
+- MQTT 后台任务约每 5 秒发布温湿度、光照、告警、RSSI 和 uptime
+- retained 在线状态、LWT 离线状态，以及告警状态变化事件
 
 ## 键盘操作
 
@@ -73,6 +75,7 @@ desktop-env-sentinel/
 ├── src/
 │   ├── main.cpp
 │   ├── config_store.*
+│   ├── mqtt_service.*
 │   ├── network_service.*
 │   ├── sensor_service.*
 │   ├── display_service.*
@@ -85,10 +88,11 @@ desktop-env-sentinel/
 
 ## 下一步
 
-1. 接入 NTP 与本地 HTTP/WebSocket 页面。
-2. 接入 MQTT 遥测、远程命令、retained 在线状态和 LWT。
-3. 验证断网恢复、多端状态同步以及采样不被重连阻塞。
+1. 用 MQTTX 订阅本项目的 `learn/desktop-env-sentinel-01a2b1f1/#` 并确认遥测。
+2. 加入 MQTT 远程命令、执行回执和静音/确认状态同步。
+3. 从手机访问 ESP32 的 IP，实现本地 HTTP 页面和 WebSocket 实时控制。
+4. 验证断网恢复、两端状态同步以及采样不被重连阻塞。
 
-WiFi 配置放在 `include/app_config.local.h`，该文件已被 `.gitignore` 忽略。新电脑可从 `include/app_config.example.h` 复制后填写。
+WiFi 和后续 MQTT 配置放在 `include/app_config.local.h`，该文件已被 `.gitignore` 忽略。新电脑可从 `include/app_config.example.h` 复制后填写。
 
 

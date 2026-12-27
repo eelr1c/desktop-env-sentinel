@@ -44,6 +44,8 @@ struct NetworkSnapshot {
   std::uint8_t ipAddress[4] = {0, 0, 0, 0};
   std::int8_t wifiRssi = -127;
   std::uint32_t wifiAttemptCount = 0;
+  bool mqttEnabled = false;
+  bool mqttConnected = false;
 };
 
 enum class DisplayPage : std::uint8_t {

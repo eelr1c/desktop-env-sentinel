@@ -12,6 +12,7 @@
 #include "config_store.h"
 #include "display_service.h"
 #include "keypad_service.h"
+#include "mqtt_service.h"
 #include "network_service.h"
 #include "sensor_service.h"
 
@@ -29,6 +30,7 @@ SensorService sensors;
 KeypadService keypad;
 AlarmController alarmController;
 NetworkService networkService;
+MqttService mqttService;
 
 EngineeringConfig config;
 SensorSnapshot sampleSnapshot;
@@ -36,6 +38,13 @@ DisplayPage currentPage = DisplayPage::kLive;
 ThresholdField currentThresholdField = ThresholdField::kTemperatureHigh;
 String thresholdInput;
 bool thresholdEditing = false;
+
+NetworkSnapshot currentNetworkSnapshot() {
+  NetworkSnapshot snapshot = networkService.snapshot();
+  snapshot.mqttEnabled = mqttService.enabled();
+  snapshot.mqttConnected = mqttService.connected();
+  return snapshot;
+}
 
 std::uint64_t uptimeSeconds() {
   return static_cast<std::uint64_t>(esp_timer_get_time()) / 1000000ULL;
@@ -107,7 +116,7 @@ void renderCurrentPage() {
       display.showAlarm(alarmController.snapshot(), config);
       break;
     case DisplayPage::kNetwork:
-      display.showNetwork(networkService.snapshot(), uptimeSeconds());
+      display.showNetwork(currentNetworkSnapshot(), uptimeSeconds());
       break;
     case DisplayPage::kCount:
       break;
@@ -255,6 +264,7 @@ void setup() {
   networkService.begin(millis());
   const bool oledReady = display.begin();
   const bool sensorReady = sensors.begin();
+  mqttService.begin();
   display.showBootStatus(oledReady, sensorReady);
 
   Serial.printf("OLED=%s SHT3x=%s NVS=%s\n", oledReady ? "OK" : "FAIL",
@@ -286,19 +296,23 @@ void loop() {
     }
   }
 
+  mqttService.updateState(sampleSnapshot, alarmController.snapshot(),
+                          currentNetworkSnapshot(), uptimeSeconds());
+
   if ((nowMs - lastSampleMs) >= kSamplePeriodMs) {
     lastSampleMs = nowMs;
     sampleSnapshot = sensors.sample();
     updateAlarm(nowMs);
-    const NetworkSnapshot network = networkService.snapshot();
+    const NetworkSnapshot network = currentNetworkSnapshot();
     Serial.printf(
                   "sample=%lu temp=%.2f hum=%.2f light=%.1f alarm=%u "
-                  "wifi=%u ip=%u.%u.%u.%u\n",
+                  "wifi=%u mqtt=%u ip=%u.%u.%u.%u\n",
                   static_cast<unsigned long>(sampleSnapshot.sampleSequence),
                   sampleSnapshot.temperatureC, sampleSnapshot.humidityPct,
                   sampleSnapshot.lightPct,
                   static_cast<unsigned>(alarmController.snapshot().active),
                   static_cast<unsigned>(network.wifiState),
+                  static_cast<unsigned>(network.mqttConnected),
                   network.ipAddress[0], network.ipAddress[1],
                   network.ipAddress[2], network.ipAddress[3]);
   }

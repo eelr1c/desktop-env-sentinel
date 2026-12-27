@@ -237,7 +237,10 @@ void DisplayService::showNetwork(const NetworkSnapshot& network,
     line(1, "IP: --");
     line(2, "RSSI: --");
   }
-  line(3, "MQTT: not started");
+  line(3, network.mqttEnabled
+              ? (network.mqttConnected ? "MQTT: CONNECTED"
+                                       : "MQTT: CONNECTING")
+              : "MQTT: DISABLED");
   line(4, "WS:   not started");
 
   // Keep uptime visible during bring-up in the serial log. The OLED network
