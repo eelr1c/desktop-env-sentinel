@@ -12,6 +12,7 @@
 #include "config_store.h"
 #include "display_service.h"
 #include "keypad_service.h"
+#include "network_service.h"
 #include "sensor_service.h"
 
 namespace {
@@ -19,6 +20,7 @@ namespace {
 constexpr std::uint32_t kSamplePeriodMs = 1000;
 constexpr std::uint32_t kDisplayPeriodMs = 500;
 constexpr std::uint32_t kKeypadPeriodMs = 5;
+constexpr std::uint32_t kNetworkPeriodMs = 100;
 constexpr std::size_t kMaximumInputLength = 3;
 
 ConfigStore configStore;
@@ -26,6 +28,7 @@ DisplayService display;
 SensorService sensors;
 KeypadService keypad;
 AlarmController alarmController;
+NetworkService networkService;
 
 EngineeringConfig config;
 SensorSnapshot sampleSnapshot;
@@ -104,7 +107,7 @@ void renderCurrentPage() {
       display.showAlarm(alarmController.snapshot(), config);
       break;
     case DisplayPage::kNetwork:
-      display.showNetwork(uptimeSeconds());
+      display.showNetwork(networkService.snapshot(), uptimeSeconds());
       break;
     case DisplayPage::kCount:
       break;
@@ -249,6 +252,7 @@ void setup() {
   alarmController.begin(config.muted);
 
   keypad.begin();
+  networkService.begin(millis());
   const bool oledReady = display.begin();
   const bool sensorReady = sensors.begin();
   display.showBootStatus(oledReady, sensorReady);
@@ -263,6 +267,7 @@ void loop() {
   static std::uint32_t lastSampleMs = 0;
   static std::uint32_t lastDisplayMs = 0;
   static std::uint32_t lastKeypadMs = 0;
+  static std::uint32_t lastNetworkMs = 0;
   const std::uint32_t nowMs = millis();
 
   if ((nowMs - lastKeypadMs) >= kKeypadPeriodMs) {
@@ -274,15 +279,28 @@ void loop() {
     }
   }
 
+  if ((nowMs - lastNetworkMs) >= kNetworkPeriodMs) {
+    lastNetworkMs = nowMs;
+    if (networkService.update(nowMs)) {
+      lastDisplayMs = nowMs - kDisplayPeriodMs;
+    }
+  }
+
   if ((nowMs - lastSampleMs) >= kSamplePeriodMs) {
     lastSampleMs = nowMs;
     sampleSnapshot = sensors.sample();
     updateAlarm(nowMs);
-    Serial.printf("sample=%lu temp=%.2f hum=%.2f light=%.1f alarm=%u\n",
+    const NetworkSnapshot network = networkService.snapshot();
+    Serial.printf(
+                  "sample=%lu temp=%.2f hum=%.2f light=%.1f alarm=%u "
+                  "wifi=%u ip=%u.%u.%u.%u\n",
                   static_cast<unsigned long>(sampleSnapshot.sampleSequence),
                   sampleSnapshot.temperatureC, sampleSnapshot.humidityPct,
                   sampleSnapshot.lightPct,
-                  static_cast<unsigned>(alarmController.snapshot().active));
+                  static_cast<unsigned>(alarmController.snapshot().active),
+                  static_cast<unsigned>(network.wifiState),
+                  network.ipAddress[0], network.ipAddress[1],
+                  network.ipAddress[2], network.ipAddress[3]);
   }
 
   if ((nowMs - lastDisplayMs) >= kDisplayPeriodMs) {

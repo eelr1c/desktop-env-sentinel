@@ -7,7 +7,7 @@
 本项目使用 **VS Code + PlatformIO IDE Extension**，固件框架为 Arduino-ESP32。
 
 - 工程文件：`platformio.ini`
-- 板型：`esp32dev`，对应常见的 30 针 ESP32 DevKit 布局
+- 板型：`esp32dev`；实物为 ESP32-WROOM-32、背面丝印 `ESP32 DEVKIT_C` 的 30 针开发板
 - 入口：`src/main.cpp`
 - 原因：Arduino-ESP32 框架要求 C++ 的 `setup()` / `loop()` 入口；各业务功能已拆成独立 C++ 模块
 - 串口波特率：115200
@@ -33,6 +33,8 @@ C:\Users\Elric\.platformio\penv\Scripts\platformio.exe device monitor --baud 115
 - 新告警进入时自动取消旧确认，必须重新确认
 - 阈值和静音状态存入 ESP32 NVS
 - 采样、显示和键盘循环不依赖长阻塞延时
+- WiFi 非阻塞连接、15 秒单次超时、5～30 秒指数退避和断线自动重连
+- OLED 网络页显示 WiFi 状态、局域网 IP、RSSI，并为 MQTT 和本地 WebSocket 保留状态位置
 
 ## 键盘操作
 
@@ -64,23 +66,29 @@ C:\Users\Elric\.platformio\penv\Scripts\platformio.exe device monitor --baud 115
 desktop-env-sentinel/
 ├── platformio.ini
 ├── include/
+│   ├── app_config.h
+│   ├── app_config.example.h
 │   ├── app_types.h
 │   └── board_pins.h
 ├── src/
 │   ├── main.cpp
 │   ├── config_store.*
+│   ├── network_service.*
 │   ├── sensor_service.*
 │   ├── display_service.*
 │   ├── keypad_service.*
 │   └── alarm_controller.*
 └── docs/
+    ├── NETWORK_GUIDE.md
     └── WIRING.md
 ```
 
 ## 下一步
 
-1. 用实物核对 OLED、SHT3x、矩阵键盘和三极管引脚。
-2. 接入 WiFi、本地 HTTP/WebSocket、NTP 与共享 JSON 状态。
-3. 接入 MQTT 遥测、命令、retained 在线状态和 LWT。
-4. 验证断网恢复、两端状态同步以及采样不被重连阻塞。
+1. 接入 NTP 与本地 HTTP/WebSocket 页面。
+2. 接入 MQTT 遥测、远程命令、retained 在线状态和 LWT。
+3. 验证断网恢复、多端状态同步以及采样不被重连阻塞。
+
+WiFi 配置放在 `include/app_config.local.h`，该文件已被 `.gitignore` 忽略。新电脑可从 `include/app_config.example.h` 复制后填写。
+
 

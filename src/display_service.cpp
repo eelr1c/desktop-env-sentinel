@@ -198,21 +198,51 @@ void DisplayService::showAlarm(const AlarmSnapshot& alarm,
   display_->display();
 }
 
-void DisplayService::showNetwork(std::uint64_t uptimeSeconds) {
+void DisplayService::showNetwork(const NetworkSnapshot& network,
+                                 std::uint64_t uptimeSeconds) {
   if (!ready_) {
     return;
   }
   char text[40];
-  char uptime[24];
-  formatUptime(uptime, sizeof(uptime), uptimeSeconds);
   display_->clearDisplay();
   header("NETWORK");
-  line(0, "WiFi: OFFLINE");
-  line(1, "MQTT: OFFLINE");
-  line(2, "WS:   OFFLINE");
-  line(3, "IP:   --");
-  std::snprintf(text, sizeof(text), "Up: %s", uptime);
-  line(4, text);
+
+  const char* wifiState = "DISABLED";
+  switch (network.wifiState) {
+    case WifiConnectionState::kDisabled:
+      wifiState = "DISABLED";
+      break;
+    case WifiConnectionState::kConnecting:
+      wifiState = "CONNECTING";
+      break;
+    case WifiConnectionState::kConnected:
+      wifiState = "CONNECTED";
+      break;
+    case WifiConnectionState::kWaitingRetry:
+      wifiState = "RETRYING";
+      break;
+  }
+  std::snprintf(text, sizeof(text), "WiFi: %s", wifiState);
+  line(0, text);
+
+  if (network.hasIpAddress) {
+    std::snprintf(text, sizeof(text), "IP: %u.%u.%u.%u",
+                  network.ipAddress[0], network.ipAddress[1],
+                  network.ipAddress[2], network.ipAddress[3]);
+    line(1, text);
+    std::snprintf(text, sizeof(text), "RSSI: %d dBm",
+                  static_cast<int>(network.wifiRssi));
+    line(2, text);
+  } else {
+    line(1, "IP: --");
+    line(2, "RSSI: --");
+  }
+  line(3, "MQTT: not started");
+  line(4, "WS:   not started");
+
+  // Keep uptime visible during bring-up in the serial log. The OLED network
+  // page is reserved for connection state and addresses.
+  static_cast<void>(uptimeSeconds);
   display_->display();
 }
 

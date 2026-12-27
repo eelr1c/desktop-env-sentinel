@@ -31,6 +31,21 @@ struct AlarmSnapshot {
   std::uint8_t conditions = 0;
 };
 
+enum class WifiConnectionState : std::uint8_t {
+  kDisabled = 0,
+  kConnecting,
+  kConnected,
+  kWaitingRetry,
+};
+
+struct NetworkSnapshot {
+  WifiConnectionState wifiState = WifiConnectionState::kDisabled;
+  bool hasIpAddress = false;
+  std::uint8_t ipAddress[4] = {0, 0, 0, 0};
+  std::int8_t wifiRssi = -127;
+  std::uint32_t wifiAttemptCount = 0;
+};
+
 enum class DisplayPage : std::uint8_t {
   kLive = 0,
   kThresholds,
@@ -49,4 +64,5 @@ enum class ThresholdField : std::uint8_t {
 constexpr std::uint8_t kAlarmTemperature = 1U << 0;
 constexpr std::uint8_t kAlarmHumidity = 1U << 1;
 constexpr std::uint8_t kAlarmLight = 1U << 2;
+
 

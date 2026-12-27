@@ -15,7 +15,8 @@ class DisplayService {
                       bool editing, const char* input);
   void showAlarm(const AlarmSnapshot& alarm,
                  const EngineeringConfig& config);
-  void showNetwork(std::uint64_t uptimeSeconds);
+  void showNetwork(const NetworkSnapshot& network,
+                   std::uint64_t uptimeSeconds);
 
  private:
   void header(const char* title);
