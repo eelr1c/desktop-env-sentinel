@@ -49,10 +49,13 @@ SensorSnapshot SensorService::sample() {
     }
   }
 
+  // This module's AO voltage falls as illumination increases. Invert the ADC
+  // value so the reported relative percentage rises with perceived brightness.
   // This is a relative indication, not a calibrated lux measurement.
   const float millivolts = analogReadMilliVolts(pins::kLightAnalog);
   snapshot.lightValid = std::isfinite(millivolts);
-  snapshot.lightPct = clampPercent(millivolts * 100.0F / 3300.0F);
+  const float adcPercent = clampPercent(millivolts * 100.0F / 3300.0F);
+  snapshot.lightPct = clampPercent(100.0F - adcPercent);
 
   return snapshot;
 }

@@ -20,12 +20,18 @@ C:\Users\Elric\.platformio\penv\Scripts\platformio.exe run --target upload
 C:\Users\Elric\.platformio\penv\Scripts\platformio.exe device monitor --baud 115200
 ```
 
+只进行传感器、OLED 和键盘诊断时，使用强制关闭蜂鸣器输出的环境：
+
+```powershell
+C:\Users\Elric\.platformio\penv\Scripts\platformio.exe run -e esp32dev-bringup --target upload
+```
+
 也可以将本目录作为文件夹在 VS Code 中打开，再使用底部 PlatformIO 的 Build、Upload、Monitor 按钮。
 
 ## 当前已实现
 
 - SHT3x 周期读取温度与湿度，读取失败时保留明确的无效状态
-- GPIO34 光照 AO 相对百分比采样，按 0～3.3 V 归一化并限制在 0～100%
+- GPIO34 光照 AO 相对百分比采样；根据模块 AO 随照度增大而降低的特性反相换算为 0～100%
 - OLED 实时数据、阈值设置、告警状态和网络状态四个页面
 - 4×4 矩阵键盘非阻塞逐列扫描、25 ms 去抖和单次按下事件
 - 温度、湿度和光照上限报警，各自使用回差退出
@@ -37,6 +43,7 @@ C:\Users\Elric\.platformio\penv\Scripts\platformio.exe device monitor --baud 115
 - OLED 网络页显示 WiFi 状态、局域网 IP、RSSI，并为 MQTT 和本地 WebSocket 保留状态位置
 - MQTT 后台任务约每 5 秒发布温湿度、光照、告警、RSSI 和 uptime
 - retained 在线状态、LWT 离线状态，以及告警状态变化事件
+- 串口打印每个去抖按键、阈值和静音配置；蜂鸣器诊断环境可强制保持关闭
 
 ## 键盘操作
 
@@ -88,10 +95,10 @@ desktop-env-sentinel/
 
 ## 下一步
 
-1. 用 MQTTX 订阅本项目的 `learn/desktop-env-sentinel-01a2b1f1/#` 并确认遥测。
-2. 加入 MQTT 远程命令、执行回执和静音/确认状态同步。
-3. 从手机访问 ESP32 的 IP，实现本地 HTTP 页面和 WebSocket 实时控制。
-4. 验证断网恢复、两端状态同步以及采样不被重连阻塞。
+1. 实现 MQTT 命令订阅、统一命令处理核心和 `cmd_id` 执行回执。
+2. 实现 NTP/uptime 时间服务和校时状态。
+3. 实现 ESP32 本地 HTTP 页面和 WebSocket 实时控制。
+4. 依次完成趋势、恢复、远程 PWA、安全网络和最终演示交付。
 
 WiFi 和后续 MQTT 配置放在 `include/app_config.local.h`，该文件已被 `.gitignore` 忽略。新电脑可从 `include/app_config.example.h` 复制后填写。
 

@@ -126,7 +126,19 @@ void renderCurrentPage() {
 void updateAlarm(std::uint32_t nowMs) {
   const AlarmSnapshot alarm =
       alarmController.update(sampleSnapshot, config, nowMs);
+  static bool lastRequestedOutput = false;
+  if (alarm.buzzerOutput != lastRequestedOutput) {
+    lastRequestedOutput = alarm.buzzerOutput;
+    Serial.printf("[BUZZER] requested=%s\n",
+                  alarm.buzzerOutput ? "ON" : "OFF");
+  }
+#if defined(APP_SAFE_NO_BUZZER)
+  // Hardware bring-up build: keep the S8050 stage off while validating the
+  // sensors, display and keypad. The normal environment restores buzzer output.
+  digitalWrite(pins::kBuzzerDrive, LOW);
+#else
   digitalWrite(pins::kBuzzerDrive, alarm.buzzerOutput ? HIGH : LOW);
+#endif
 }
 
 void saveConfig() {
@@ -217,6 +229,28 @@ void handleGlobalActionKey(Key key, std::uint32_t nowMs) {
 }
 
 void handleKey(Key key, std::uint32_t nowMs) {
+  const char* keyName = "?";
+  switch (key) {
+    case Key::k0: keyName = "0"; break;
+    case Key::k1: keyName = "1"; break;
+    case Key::k2: keyName = "2"; break;
+    case Key::k3: keyName = "3"; break;
+    case Key::k4: keyName = "4"; break;
+    case Key::k5: keyName = "5"; break;
+    case Key::k6: keyName = "6"; break;
+    case Key::k7: keyName = "7"; break;
+    case Key::k8: keyName = "8"; break;
+    case Key::k9: keyName = "9"; break;
+    case Key::kA: keyName = "A"; break;
+    case Key::kB: keyName = "B"; break;
+    case Key::kC: keyName = "C"; break;
+    case Key::kD: keyName = "D"; break;
+    case Key::kStar: keyName = "*"; break;
+    case Key::kHash: keyName = "#"; break;
+    case Key::kNone: return;
+  }
+  Serial.printf("[KEY] %s\n", keyName);
+
   if (key == Key::kA) {
     changePage(-1);
     renderCurrentPage();
@@ -253,6 +287,10 @@ void setup() {
 
   const bool configReady = configStore.begin();
   config = configStore.load();
+  Serial.printf(
+      "Config: tempHigh=%.1f humHigh=%.1f lightHigh=%.1f muted=%s\n",
+      config.temperatureHighC, config.humidityHighPct, config.lightHighPct,
+      config.muted ? "true" : "false");
   if (!configReady) {
     Serial.println("WARN: NVS unavailable; running with defaults");
   } else {
