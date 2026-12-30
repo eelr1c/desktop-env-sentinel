@@ -1,6 +1,7 @@
 #include "display_service.h"
 
 #include <Arduino.h>
+#include <Fonts/TomThumb.h>
 #include <cstdio>
 
 #include "board_pins.h"
@@ -56,7 +57,9 @@ void DisplayService::header(const char* title) {
   if (!ready_) {
     return;
   }
-  display_->fillRect(0, 0, kOledWidth, 10, SSD1306_WHITE);
+  // Keep the title bar nine pixels tall; the tenth row remains cleared so it
+  // does not show a bright strip along the bottom edge of the header.
+  display_->fillRect(0, 0, kOledWidth, 9, SSD1306_WHITE);
   display_->setTextColor(SSD1306_BLACK);
   display_->setCursor(2, 1);
   display_->print(title);
@@ -132,13 +135,32 @@ void DisplayService::showLive(const SensorSnapshot& sample,
   }
   line(3, text);
 
-  char uptime[24];
-  formatUptime(uptime, sizeof(uptime), uptimeSeconds);
-  std::snprintf(text, sizeof(text), "Up: %s", uptime);
-  line(4, text);
-
   if (!alarm.active) {
-    line(4, "A<  D>  *Mute  #Ack");
+    // The default 5x7 font makes this control hint crowded against the right
+    // edge. Render the requested wording with the clean 3x5 TomThumb font,
+    // centered in the bottom strip and without overlapping the uptime row.
+    constexpr char kControlHint[] = "A<  D>  *Mute  +Ack";
+    int16_t x1 = 0;
+    int16_t y1 = 0;
+    uint16_t width = 0;
+    uint16_t height = 0;
+    display_->setFont(&TomThumb);
+    display_->setTextSize(1);
+    display_->getTextBounds(kControlHint, 0, 0, &x1, &y1, &width, &height);
+    display_->setCursor((kOledWidth - width) / 2 - x1, 63);
+    display_->print("A<  D>  ");
+    const int16_t starX = display_->getCursorX();
+    display_->setCursor(starX, 64);
+    display_->print("*");
+    const int16_t suffixX = display_->getCursorX();
+    display_->setCursor(suffixX, 63);
+    display_->print("Mute  +Ack");
+    display_->setFont();
+  } else {
+    char uptime[24];
+    formatUptime(uptime, sizeof(uptime), uptimeSeconds);
+    std::snprintf(text, sizeof(text), "Up: %s", uptime);
+    line(4, text);
   }
   display_->display();
 }
