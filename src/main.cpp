@@ -10,6 +10,7 @@
 #include "app_types.h"
 #include "board_pins.h"
 #include "config_store.h"
+#include "control_types.h"
 #include "display_service.h"
 #include "keypad_service.h"
 #include "mqtt_service.h"
@@ -141,10 +142,94 @@ void updateAlarm(std::uint32_t nowMs) {
 #endif
 }
 
-void saveConfig() {
+bool saveConfig() {
   if (!configStore.save(config)) {
     Serial.println("WARN: failed to save configuration to NVS");
+    return false;
   }
+  return true;
+}
+
+float thresholdValue(ThresholdField field) {
+  switch (field) {
+    case ThresholdField::kTemperatureHigh:
+      return config.temperatureHighC;
+    case ThresholdField::kHumidityHigh:
+      return config.humidityHighPct;
+    case ThresholdField::kLightHigh:
+      return config.lightHighPct;
+    case ThresholdField::kCount:
+      return 0.0F;
+  }
+  return 0.0F;
+}
+
+void setResultMetadata(CommandResult& result, ControlSource source,
+                       const char* commandId, const char* command) {
+  result.source = source;
+  std::snprintf(result.commandId, sizeof(result.commandId), "%s",
+                commandId == nullptr ? "" : commandId);
+  std::snprintf(result.command, sizeof(result.command), "%s",
+                command == nullptr ? "" : command);
+}
+
+CommandResult executeSetThreshold(ThresholdField field, float value,
+                                  ControlSource source, const char* commandId,
+                                  std::uint32_t nowMs) {
+  CommandResult result;
+  setResultMetadata(result, source, commandId, "set_threshold");
+  result.hasField = true;
+  result.field = field;
+  result.value = value;
+
+  if (!validThreshold(field, value)) {
+    std::snprintf(result.error, sizeof(result.error), "threshold_out_of_range");
+    return result;
+  }
+
+  const float previous = thresholdValue(field);
+  applyThreshold(field, value);
+  if (!saveConfig()) {
+    applyThreshold(field, previous);
+    std::snprintf(result.error, sizeof(result.error), "nvs_save_failed");
+    return result;
+  }
+  updateAlarm(nowMs);
+  result.ok = true;
+  return result;
+}
+
+CommandResult executeSetMuted(bool muted, ControlSource source,
+                              const char* commandId, std::uint32_t nowMs) {
+  CommandResult result;
+  setResultMetadata(result, source, commandId, "set_mute");
+  result.value = muted ? 1.0F : 0.0F;
+
+  const bool previous = config.muted;
+  config.muted = muted;
+  if (!saveConfig()) {
+    config.muted = previous;
+    std::snprintf(result.error, sizeof(result.error), "nvs_save_failed");
+    return result;
+  }
+  alarmController.setMuted(muted, nowMs);
+  updateAlarm(nowMs);
+  result.ok = true;
+  return result;
+}
+
+CommandResult executeAckAlarm(ControlSource source, const char* commandId,
+                              std::uint32_t nowMs) {
+  CommandResult result;
+  setResultMetadata(result, source, commandId, "ack_alarm");
+  if (!alarmController.snapshot().active) {
+    std::snprintf(result.error, sizeof(result.error), "no_active_alarm");
+    return result;
+  }
+  alarmController.acknowledge(nowMs);
+  updateAlarm(nowMs);
+  result.ok = true;
+  return result;
 }
 
 void leaveThresholdEditor() {
@@ -195,14 +280,18 @@ void handleThresholdKey(Key key, std::uint32_t nowMs) {
       break;
     case Key::kHash: {
       float value = 0.0F;
-      if (parseThresholdInput(value) &&
-          validThreshold(currentThresholdField, value)) {
-        applyThreshold(currentThresholdField, value);
-        leaveThresholdEditor();
-        saveConfig();
-        updateAlarm(nowMs);
-        Serial.printf("Threshold saved: field=%u value=%.1f\n",
-                      static_cast<unsigned>(currentThresholdField), value);
+      if (parseThresholdInput(value)) {
+        const CommandResult result = executeSetThreshold(
+            currentThresholdField, value, ControlSource::kKeypad, nullptr,
+            nowMs);
+        if (result.ok) {
+          leaveThresholdEditor();
+          Serial.printf("Threshold saved: field=%u value=%.1f\n",
+                        static_cast<unsigned>(currentThresholdField), value);
+        } else {
+          Serial.printf("WARN: threshold rejected: %s\n", result.error);
+        }
+        mqttService.queueResult(result);
       } else {
         Serial.println("WARN: invalid threshold input");
       }
@@ -215,17 +304,24 @@ void handleThresholdKey(Key key, std::uint32_t nowMs) {
 
 void handleGlobalActionKey(Key key, std::uint32_t nowMs) {
   if (key == Key::kStar && currentPage != DisplayPage::kThresholds) {
-    config.muted = !config.muted;
-    alarmController.setMuted(config.muted, nowMs);
-    saveConfig();
-    Serial.printf("Mute: %s\n", config.muted ? "ON" : "OFF");
+    const bool requestedMute = !config.muted;
+    const CommandResult result = executeSetMuted(
+        requestedMute, ControlSource::kKeypad, nullptr, nowMs);
+    if (result.ok) {
+      Serial.printf("Mute: %s\n", config.muted ? "ON" : "OFF");
+    } else {
+      Serial.printf("WARN: mute change failed: %s\n", result.error);
+    }
+    mqttService.queueResult(result);
   } else if (key == Key::kHash && currentPage != DisplayPage::kThresholds) {
-    alarmController.acknowledge(nowMs);
-    if (alarmController.snapshot().active) {
+    const bool wasActive = alarmController.snapshot().active;
+    const CommandResult result =
+        executeAckAlarm(ControlSource::kKeypad, nullptr, nowMs);
+    if (result.ok && wasActive) {
       Serial.println("Alarm acknowledged");
     }
+    mqttService.queueResult(result);
   }
-  updateAlarm(nowMs);
 }
 
 void handleKey(Key key, std::uint32_t nowMs) {
@@ -268,6 +364,49 @@ void handleKey(Key key, std::uint32_t nowMs) {
     handleGlobalActionKey(key, nowMs);
   }
   renderCurrentPage();
+}
+
+void processRemoteCommands(std::uint32_t nowMs) {
+  RemoteCommand command;
+  while (mqttService.pollCommand(command)) {
+    CommandResult result;
+    if (command.error[0] != '\0' || command.kind == RemoteCommandKind::kInvalid) {
+      setResultMetadata(result, ControlSource::kMqtt, command.commandId,
+                        command.command);
+      std::snprintf(result.error, sizeof(result.error), "%s",
+                    command.error[0] != '\0' ? command.error
+                                               : "invalid_command");
+    } else {
+      switch (command.kind) {
+        case RemoteCommandKind::kSetThreshold:
+          result = executeSetThreshold(command.field, command.value,
+                                       ControlSource::kMqtt, command.commandId,
+                                       nowMs);
+          break;
+        case RemoteCommandKind::kSetMuted:
+          result = executeSetMuted(command.value != 0.0F,
+                                   ControlSource::kMqtt, command.commandId,
+                                   nowMs);
+          break;
+        case RemoteCommandKind::kAckAlarm:
+          result = executeAckAlarm(ControlSource::kMqtt, command.commandId,
+                                   nowMs);
+          break;
+        case RemoteCommandKind::kInvalid:
+          break;
+      }
+    }
+
+    Serial.printf("[MQTT CMD] id=%s cmd=%s ok=%s%s%s\n",
+                  result.commandId[0] == '\0' ? "(none)" : result.commandId,
+                  result.command[0] == '\0' ? "(none)" : result.command,
+                  result.ok ? "true" : "false",
+                  result.ok ? "" : " error=", result.ok ? "" : result.error);
+
+    mqttService.updateState(sampleSnapshot, alarmController.snapshot(), config,
+                            currentNetworkSnapshot(), uptimeSeconds());
+    mqttService.queueResult(result);
+  }
 }
 
 }  // namespace
@@ -334,8 +473,10 @@ void loop() {
     }
   }
 
+  processRemoteCommands(nowMs);
+
   mqttService.updateState(sampleSnapshot, alarmController.snapshot(),
-                          currentNetworkSnapshot(), uptimeSeconds());
+                          config, currentNetworkSnapshot(), uptimeSeconds());
 
   if ((nowMs - lastSampleMs) >= kSamplePeriodMs) {
     lastSampleMs = nowMs;

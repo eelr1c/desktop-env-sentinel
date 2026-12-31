@@ -11,12 +11,12 @@
 | `v0.3.0-mqtt-telemetry` | MQTT 遥测与在线状态 | 5 秒遥测、retained 状态、LWT 和重连经过验证 |
 | `v0.4.0-hardware-loop` | 接齐并验证本地硬件 | OLED、SHT30、16 键、光敏、回差、实际蜂鸣器、确认、静音和 NVS 全部实测 |
 | `v0.4.1-hardware-ui` | 硬件闭环显示细化 | OLED 控制提示、符号字形、底部 `*` 位置和标题栏像素由用户复核通过 |
+| `v0.5.0-mqtt-commands` | MQTT 命令下行与统一命令核心 | TLS 连接、命令订阅、阈值/静音/确认、错误回执、NVS 和重启恢复全部验证 |
 
 ## 后续计划标签
 
 | 计划标签 | 工作内容 | 进入条件 |
 |---|---|---|
-| `v0.5.0-mqtt-commands` | MQTT `cmd`、`set_threshold`、`set_mute`、`ack_alarm`、统一命令核心、`cmd_id` 回执 | MQTTX 命令可执行，OLED/串口/NVS 改变并收到 `ok:true` 回执 |
 | `v0.6.0-time-service` | NTP、uptime 回退、`timeSource`、`lastTimeSync` 和 OLED 时间状态 | 联网与断网时间来源均正确，校时失败可恢复 |
 | `v0.7.0-local-web` | ESP32 HTTP 手机页面、WebSocket、实时数据和命令，接入统一命令核心 | 手机同热点访问，约 1 秒更新，三端状态一致 |
 | `v0.8.0-trend-recovery` | 60～120 点环形趋势和 WiFi/MQTT/复位异常恢复 | 趋势不持久化；热点、Broker、复位和重新上电测试通过 |

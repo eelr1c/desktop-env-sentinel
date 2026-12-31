@@ -23,10 +23,11 @@ inline constexpr std::uint32_t kWifiAttemptTimeoutMs = 15000;
 inline constexpr std::uint32_t kWifiInitialRetryMs = 5000;
 inline constexpr std::uint32_t kWifiMaximumRetryMs = 30000;
 
-// Public development broker. Move to a private authenticated/TLS broker before
-// treating the data as sensitive.
-inline constexpr char kMqttHost[] = "test.mosquitto.org";
-inline constexpr std::uint16_t kMqttPort = 1883;
+// Public development broker. The development network blocks unencrypted port
+// 1883, so this build uses MQTT over TLS with certificate verification.
+// Move to a private authenticated broker before treating data as sensitive.
+inline constexpr char kMqttHost[] = "broker.emqx.io";
+inline constexpr std::uint16_t kMqttPort = 8883;
 inline constexpr char kMqttTopicRoot[] =
     "learn/desktop-env-sentinel-01a2b1f1";
 inline constexpr char kMqttDeviceId[] = "env-sentinel-01a2b1f1";

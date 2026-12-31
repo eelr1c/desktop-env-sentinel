@@ -43,6 +43,8 @@ C:\Users\Elric\.platformio\penv\Scripts\platformio.exe run -e esp32dev-bringup -
 - OLED 网络页显示 WiFi 状态、局域网 IP、RSSI，并为 MQTT 和本地 WebSocket 保留状态位置
 - MQTT 后台任务约每 5 秒发布温湿度、光照、告警、RSSI 和 uptime
 - retained 在线状态、LWT 离线状态，以及告警状态变化事件
+- MQTT over TLS 证书校验、`cmd` 订阅和断线后的自动重新订阅
+- `set_threshold`、`set_mute`、`ack_alarm` 命令及带 `cmd_id` 的统一执行回执
 - 串口打印每个去抖按键、阈值和静音配置；蜂鸣器诊断环境可强制保持关闭
 
 ## 键盘操作
@@ -78,7 +80,9 @@ desktop-env-sentinel/
 │   ├── app_config.h
 │   ├── app_config.example.h
 │   ├── app_types.h
-│   └── board_pins.h
+│   ├── board_pins.h
+│   ├── control_types.h
+│   └── net_certs.h
 ├── src/
 │   ├── main.cpp
 │   ├── config_store.*
@@ -90,15 +94,15 @@ desktop-env-sentinel/
 │   └── alarm_controller.*
 └── docs/
     ├── NETWORK_GUIDE.md
+    ├── MQTT_COMMANDS.md
     └── WIRING.md
 ```
 
 ## 下一步
 
-1. 实现 MQTT 命令订阅、统一命令处理核心和 `cmd_id` 执行回执。
-2. 实现 NTP/uptime 时间服务和校时状态。
-3. 实现 ESP32 本地 HTTP 页面和 WebSocket 实时控制。
-4. 依次完成趋势、恢复、远程 PWA、安全网络和最终演示交付。
+1. 实现 NTP/uptime 时间服务和校时状态。
+2. 实现 ESP32 本地 HTTP 页面和 WebSocket 实时控制。
+3. 依次完成趋势、恢复、远程 PWA、安全网络和最终演示交付。
 
 WiFi 和后续 MQTT 配置放在 `include/app_config.local.h`，该文件已被 `.gitignore` 忽略。新电脑可从 `include/app_config.example.h` 复制后填写。
 

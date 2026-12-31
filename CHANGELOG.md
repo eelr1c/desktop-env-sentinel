@@ -2,6 +2,26 @@
 
 本项目只给完成编译并达到阶段验证目标的提交创建标签。
 
+## v0.5.0-mqtt-commands - 2026-12-27
+
+### Added
+
+- MQTT over TLS development connection to `broker.emqx.io:8883` with DigiCert root verification
+- ESP32 subscription to `.../cmd` and automatic resubscription after reconnect
+- Commands: `set_threshold`, `set_mute`, and `ack_alarm`
+- Unique `cmd_id` correlation and `event` command results with `ok` and `error`
+- Shared command execution path for keypad and MQTT with NVS persistence
+- Telemetry fields for all three current thresholds
+- Keyboard control changes publish `control_event` messages
+
+### Verified
+
+- MQTT TLS connection and command subscription succeeded
+- Successful mute, threshold, alarm, acknowledge, restore, and unmute flow
+- Rejected out-of-range threshold, no-active-alarm acknowledgement, and invalid JSON
+- Restart restored `lightHigh=66` and `muted=false` from NVS
+- Alarm test was executed while muted, so no unintended buzzer output occurred
+
 ## v0.4.1-hardware-ui - 2026-12-27
 
 ### Fixed

@@ -4,55 +4,88 @@
 #include <ArduinoJson.h>
 
 #include <cstdio>
+#include <cstring>
 
 #include "app_config.h"
+#include "net_certs.h"
+
+MqttService* MqttService::activeInstance_ = nullptr;
 
 namespace {
 
-constexpr std::size_t kJsonPayloadSize = 640;
+constexpr std::size_t kJsonPayloadSize = 768;
+constexpr std::size_t kIncomingPayloadSize = 512;
 constexpr std::uint32_t kTaskPollMs = 20;
 
 const char* mqttStateText(int state) {
   switch (state) {
-    case MQTT_CONNECTION_TIMEOUT:
-      return "connection timeout";
-    case MQTT_CONNECTION_LOST:
-      return "connection lost";
-    case MQTT_CONNECT_FAILED:
-      return "connect failed";
-    case MQTT_DISCONNECTED:
-      return "disconnected";
-    case MQTT_CONNECTED:
-      return "connected";
-    case MQTT_CONNECT_BAD_PROTOCOL:
-      return "bad protocol";
-    case MQTT_CONNECT_BAD_CLIENT_ID:
-      return "bad client id";
-    case MQTT_CONNECT_UNAVAILABLE:
-      return "broker unavailable";
-    case MQTT_CONNECT_BAD_CREDENTIALS:
-      return "bad credentials";
-    case MQTT_CONNECT_UNAUTHORIZED:
-      return "not authorized";
-    default:
-      return "unknown";
+    case MQTT_CONNECTION_TIMEOUT: return "connection timeout";
+    case MQTT_CONNECTION_LOST: return "connection lost";
+    case MQTT_CONNECT_FAILED: return "connect failed";
+    case MQTT_DISCONNECTED: return "disconnected";
+    case MQTT_CONNECTED: return "connected";
+    case MQTT_CONNECT_BAD_PROTOCOL: return "bad protocol";
+    case MQTT_CONNECT_BAD_CLIENT_ID: return "bad client id";
+    case MQTT_CONNECT_UNAVAILABLE: return "broker unavailable";
+    case MQTT_CONNECT_BAD_CREDENTIALS: return "bad credentials";
+    case MQTT_CONNECT_UNAUTHORIZED: return "not authorized";
+    default: return "unknown";
   }
+}
+
+void copyText(char* destination, std::size_t capacity, const char* source) {
+  if (capacity == 0) {
+    return;
+  }
+  if (source == nullptr) {
+    destination[0] = '\0';
+    return;
+  }
+  std::snprintf(destination, capacity, "%s", source);
+}
+
+const char* thresholdFieldName(ThresholdField field) {
+  switch (field) {
+    case ThresholdField::kTemperatureHigh: return "temperature";
+    case ThresholdField::kHumidityHigh: return "humidity";
+    case ThresholdField::kLightHigh: return "light";
+    case ThresholdField::kCount: return "unknown";
+  }
+  return "unknown";
+}
+
+const char* sourceName(ControlSource source) {
+  switch (source) {
+    case ControlSource::kKeypad: return "keypad";
+    case ControlSource::kMqtt: return "mqtt";
+    case ControlSource::kWeb: return "web";
+  }
+  return "unknown";
+}
+
+bool textEqualsIgnoreCase(const char* left, const char* right) {
+  return left != nullptr && right != nullptr && strcasecmp(left, right) == 0;
 }
 
 }  // namespace
 
 bool MqttService::begin() {
   stateMutex_ = xSemaphoreCreateMutex();
-  if (stateMutex_ == nullptr) {
-    Serial.println("[MQTT] Failed to create state mutex");
+  commandQueue_ = xQueueCreate(8, sizeof(RemoteCommand));
+  resultQueue_ = xQueueCreate(8, sizeof(CommandResult));
+  if (stateMutex_ == nullptr || commandQueue_ == nullptr ||
+      resultQueue_ == nullptr) {
+    Serial.println("[MQTT] Failed to create communication primitives");
     return false;
   }
 
+  activeInstance_ = this;
   enabled_ = true;
   const BaseType_t created = xTaskCreatePinnedToCore(
-      taskEntry, "environment-mqtt", 8192, this, 1, nullptr, 0);
+      taskEntry, "environment-mqtt", 10240, this, 1, nullptr, 0);
   if (created != pdPASS) {
     enabled_ = false;
+    activeInstance_ = nullptr;
     Serial.println("[MQTT] Failed to create background task");
     return false;
   }
@@ -65,6 +98,7 @@ void MqttService::taskEntry(void* context) {
 
 void MqttService::updateState(const SensorSnapshot& sensor,
                               const AlarmSnapshot& alarm,
+                              const EngineeringConfig& config,
                               const NetworkSnapshot& network,
                               std::uint64_t uptimeSeconds) {
   if (stateMutex_ == nullptr) {
@@ -73,6 +107,7 @@ void MqttService::updateState(const SensorSnapshot& sensor,
   xSemaphoreTake(stateMutex_, portMAX_DELAY);
   state_.sensor = sensor;
   state_.alarm = alarm;
+  state_.config = config;
   state_.network = network;
   state_.uptimeSeconds = uptimeSeconds;
   xSemaphoreGive(stateMutex_);
@@ -87,6 +122,20 @@ MqttService::ServiceState MqttService::stateCopy() const {
   copy = state_;
   xSemaphoreGive(stateMutex_);
   return copy;
+}
+
+bool MqttService::pollCommand(RemoteCommand& command) {
+  return commandQueue_ != nullptr &&
+         xQueueReceive(commandQueue_, &command, 0) == pdTRUE;
+}
+
+bool MqttService::queueResult(const CommandResult& result) {
+  if (resultQueue_ == nullptr ||
+      xQueueSend(resultQueue_, &result, 0) != pdTRUE) {
+    Serial.println("[MQTT] Command result queue full");
+    return false;
+  }
+  return true;
 }
 
 void MqttService::configureClient() {
@@ -107,11 +156,124 @@ void MqttService::configureClient() {
                 R"({"device":"%s","online":false})",
                 app_config::kMqttDeviceId);
 
+  networkClient_.setCACert(kDigiCertGlobalRootG2);
   mqttClient_.setServer(app_config::kMqttHost, app_config::kMqttPort);
   mqttClient_.setKeepAlive(30);
-  mqttClient_.setSocketTimeout(3);
-  if (!mqttClient_.setBufferSize(768)) {
-    Serial.println("[MQTT] Failed to allocate 768-byte packet buffer");
+  mqttClient_.setSocketTimeout(4);
+  mqttClient_.setCallback(messageCallback);
+  if (!mqttClient_.setBufferSize(1024)) {
+    Serial.println("[MQTT] Failed to allocate 1024-byte packet buffer");
+  }
+}
+
+void MqttService::messageCallback(char* topic, uint8_t* payload,
+                                  unsigned int length) {
+  if (activeInstance_ != nullptr) {
+    activeInstance_->handleIncomingCommand(topic, payload, length);
+  }
+}
+
+void MqttService::handleIncomingCommand(const char* topic,
+                                        const uint8_t* payload,
+                                        std::size_t length) {
+  if (!textEqualsIgnoreCase(topic, commandTopic_)) {
+    return;
+  }
+
+  RemoteCommand command;
+  if (length == 0 || length >= kIncomingPayloadSize) {
+    copyText(command.error, sizeof(command.error),
+             length == 0 ? "empty_payload" : "payload_too_large");
+    xQueueSend(commandQueue_, &command, 0);
+    return;
+  }
+
+  char json[kIncomingPayloadSize];
+  memcpy(json, payload, length);
+  json[length] = '\0';
+
+  JsonDocument document;
+  const DeserializationError parseError = deserializeJson(document, json);
+  if (parseError || !document.is<JsonObject>()) {
+    copyText(command.error, sizeof(command.error), "invalid_json");
+    xQueueSend(commandQueue_, &command, 0);
+    return;
+  }
+
+  const JsonVariantConst idValue = document["cmd_id"];
+  if (!idValue.is<const char*>() || strlen(idValue.as<const char*>()) == 0) {
+    copyText(command.error, sizeof(command.error), "missing_cmd_id");
+    xQueueSend(commandQueue_, &command, 0);
+    return;
+  }
+  const char* commandId = idValue.as<const char*>();
+  if (strlen(commandId) >= sizeof(command.commandId)) {
+    copyText(command.error, sizeof(command.error), "cmd_id_too_long");
+    xQueueSend(commandQueue_, &command, 0);
+    return;
+  }
+  copyText(command.commandId, sizeof(command.commandId), commandId);
+
+  const JsonVariantConst nameValue = document["cmd"];
+  if (!nameValue.is<const char*>() || strlen(nameValue.as<const char*>()) == 0) {
+    copyText(command.error, sizeof(command.error), "missing_command");
+    xQueueSend(commandQueue_, &command, 0);
+    return;
+  }
+  const char* name = nameValue.as<const char*>();
+  if (strlen(name) >= sizeof(command.command)) {
+    copyText(command.error, sizeof(command.error), "command_too_long");
+    xQueueSend(commandQueue_, &command, 0);
+    return;
+  }
+  copyText(command.command, sizeof(command.command), name);
+
+  if (strcmp(name, "set_threshold") == 0) {
+    const JsonVariantConst fieldValue = document["field"];
+    const char* field = fieldValue.is<const char*>()
+                            ? fieldValue.as<const char*>()
+                            : nullptr;
+    if (field != nullptr && strcmp(field, "temperature") == 0) {
+      command.field = ThresholdField::kTemperatureHigh;
+    } else if (field != nullptr && strcmp(field, "humidity") == 0) {
+      command.field = ThresholdField::kHumidityHigh;
+    } else if (field != nullptr && strcmp(field, "light") == 0) {
+      command.field = ThresholdField::kLightHigh;
+    } else {
+      copyText(command.error, sizeof(command.error), "invalid_field");
+      xQueueSend(commandQueue_, &command, 0);
+      return;
+    }
+
+    const JsonVariantConst value = document["value"];
+    if (!value.is<float>() || value.is<bool>()) {
+      copyText(command.error, sizeof(command.error), "invalid_value");
+      xQueueSend(commandQueue_, &command, 0);
+      return;
+    }
+    command.kind = RemoteCommandKind::kSetThreshold;
+    command.value = value.as<float>();
+    command.valueValid = true;
+  } else if (strcmp(name, "set_mute") == 0) {
+    const JsonVariantConst value = document["value"];
+    if (!value.is<bool>()) {
+      copyText(command.error, sizeof(command.error), "invalid_value");
+      xQueueSend(commandQueue_, &command, 0);
+      return;
+    }
+    command.kind = RemoteCommandKind::kSetMuted;
+    command.value = value.as<bool>() ? 1.0F : 0.0F;
+    command.valueValid = true;
+  } else if (strcmp(name, "ack_alarm") == 0) {
+    command.kind = RemoteCommandKind::kAckAlarm;
+  } else {
+    copyText(command.error, sizeof(command.error), "unsupported_command");
+    xQueueSend(commandQueue_, &command, 0);
+    return;
+  }
+
+  if (xQueueSend(commandQueue_, &command, 0) != pdTRUE) {
+    Serial.println("[MQTT] Command queue full; command dropped");
   }
 }
 
@@ -137,19 +299,15 @@ bool MqttService::publishStatus(const ServiceState& state) {
   document["rssi"] = state.network.wifiRssi;
   document["uptime"] = state.uptimeSeconds;
   document["timeSource"] = "uptime";
+  document["tls"] = true;
 
   char payload[kJsonPayloadSize];
-  const std::size_t size =
-      serializeJson(document, payload, sizeof(payload));
-  if (size == 0) {
-    Serial.println("[MQTT] Status JSON serialization failed");
+  const std::size_t size = serializeJson(document, payload, sizeof(payload));
+  if (size == 0 || !mqttClient_.publish(statusTopic_, payload, true)) {
+    Serial.println("[MQTT] Status publish failed");
     return false;
   }
-  const bool published = mqttClient_.publish(statusTopic_, payload, true);
-  if (!published) {
-    Serial.println("[MQTT] Status publish failed");
-  }
-  return published;
+  return true;
 }
 
 bool MqttService::publishTelemetry(const ServiceState& state) {
@@ -176,22 +334,20 @@ bool MqttService::publishTelemetry(const ServiceState& state) {
   document["alarmAck"] = state.alarm.acknowledged;
   document["muted"] = state.alarm.muted;
   document["alarmConditions"] = state.alarm.conditions;
+  document["temperatureHigh"] = state.config.temperatureHighC;
+  document["humidityHigh"] = state.config.humidityHighPct;
+  document["lightHigh"] = state.config.lightHighPct;
   document["rssi"] = state.network.wifiRssi;
   document["uptime"] = state.uptimeSeconds;
   document["sampleSeq"] = state.sensor.sampleSequence;
 
   char payload[kJsonPayloadSize];
-  const std::size_t size =
-      serializeJson(document, payload, sizeof(payload));
-  if (size == 0) {
-    Serial.println("[MQTT] Telemetry JSON serialization failed");
+  const std::size_t size = serializeJson(document, payload, sizeof(payload));
+  if (size == 0 || !mqttClient_.publish(telemetryTopic_, payload, false)) {
+    Serial.println("[MQTT] Telemetry publish failed");
     return false;
   }
-  const bool published = mqttClient_.publish(telemetryTopic_, payload, false);
-  if (!published) {
-    Serial.println("[MQTT] Telemetry publish failed");
-  }
-  return published;
+  return true;
 }
 
 bool MqttService::publishAlarmEvent(const ServiceState& state) {
@@ -205,22 +361,56 @@ bool MqttService::publishAlarmEvent(const ServiceState& state) {
   document["conditions"] = state.alarm.conditions;
 
   char payload[kJsonPayloadSize];
-  const std::size_t size =
-      serializeJson(document, payload, sizeof(payload));
-  if (size == 0) {
-    Serial.println("[MQTT] Event JSON serialization failed");
+  const std::size_t size = serializeJson(document, payload, sizeof(payload));
+  if (size == 0 || !mqttClient_.publish(eventTopic_, payload, false)) {
+    Serial.println("[MQTT] Event publish failed");
     return false;
   }
-  const bool published = mqttClient_.publish(eventTopic_, payload, false);
-  if (!published) {
-    Serial.println("[MQTT] Event publish failed");
+  return true;
+}
+
+bool MqttService::publishCommandResult(const CommandResult& result,
+                                       const ServiceState& state) {
+  JsonDocument document;
+  document["device"] = app_config::kMqttDeviceId;
+  document["time"] = state.uptimeSeconds;
+  const bool remoteCommand = result.source == ControlSource::kMqtt;
+  document["type"] = remoteCommand ? "command_result" : "control_event";
+  if (remoteCommand || result.commandId[0] != '\0') {
+    document["cmd_id"] = result.commandId;
   }
-  return published;
+  if (result.command[0] != '\0') {
+    document["cmd"] = result.command;
+  }
+  document["source"] = sourceName(result.source);
+  document["ok"] = result.ok;
+  if (!result.ok && result.error[0] != '\0') {
+    document["error"] = result.error;
+  }
+  if (result.hasField) {
+    document["field"] = thresholdFieldName(result.field);
+    document["value"] = result.value;
+  }
+  document["alarm"] = state.alarm.active;
+  document["alarmAck"] = state.alarm.acknowledged;
+  document["muted"] = state.alarm.muted;
+  document["temperatureHigh"] = state.config.temperatureHighC;
+  document["humidityHigh"] = state.config.humidityHighPct;
+  document["lightHigh"] = state.config.lightHighPct;
+  document["uptime"] = state.uptimeSeconds;
+
+  char payload[kJsonPayloadSize];
+  const std::size_t size = serializeJson(document, payload, sizeof(payload));
+  if (size == 0 || !mqttClient_.publish(eventTopic_, payload, false)) {
+    Serial.println("[MQTT] Command result publish failed");
+    return false;
+  }
+  return true;
 }
 
 void MqttService::run() {
   configureClient();
-  Serial.printf("[MQTT] Background task started; root=%s client=%s\n",
+  Serial.printf("[MQTT] Background task started; root=%s client=%s tls=on\n",
                 app_config::kMqttTopicRoot, clientId_);
 
   bool wifiWasConnected = false;
@@ -259,6 +449,11 @@ void MqttService::run() {
                            ? retryDelayMs * 2U
                            : app_config::kMqttMaximumRetryMs;
       } else {
+        CommandResult result;
+        while (xQueueReceive(resultQueue_, &result, 0) == pdTRUE) {
+          publishCommandResult(result, stateCopy());
+        }
+
         const ServiceState state = stateCopy();
         const std::uint16_t signature = alarmSignature(state.alarm);
         if (signature != lastPublishedAlarmSignature) {
@@ -267,8 +462,7 @@ void MqttService::run() {
           }
         }
         if (lastTelemetryMs == 0 ||
-            (nowMs - lastTelemetryMs) >=
-                app_config::kMqttTelemetryPeriodMs) {
+            (nowMs - lastTelemetryMs) >= app_config::kMqttTelemetryPeriodMs) {
           if (publishTelemetry(state)) {
             lastTelemetryMs = nowMs;
           }
@@ -292,13 +486,16 @@ void MqttService::run() {
                               offlineStatus_)) {
         connected_.store(true);
         retryDelayMs = app_config::kMqttInitialRetryMs;
-        Serial.printf("[MQTT] Connected via %s; publishing retained status\n",
-                      networkClient_.remoteIP().toString().c_str());
+        Serial.printf("[MQTT] Connected via %s; subscribing to %s\n",
+                      networkClient_.remoteIP().toString().c_str(),
+                      commandTopic_);
+
+        if (!mqttClient_.subscribe(commandTopic_, 1)) {
+          Serial.println("[MQTT] Command subscription failed");
+        }
 
         const ServiceState state = stateCopy();
-        if (!publishStatus(state)) {
-          Serial.println("[MQTT] Failed to publish retained online status");
-        }
+        publishStatus(state);
         if (publishAlarmEvent(state)) {
           lastPublishedAlarmSignature = alarmSignature(state.alarm);
         }

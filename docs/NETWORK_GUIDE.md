@@ -21,7 +21,7 @@ ESP32 和手机连接到同一个 2.4 GHz 网络后，手机才能访问 ESP32 �
 可以先把 Broker 理解成消息中转站，把 Topic 理解成不同用途的信箱：
 
 - `telemetry`：ESP32 定期发布温湿度等数据。
-- `cmd`：后续由网页或 MQTTX 发布控制命令。
+- `cmd`：MQTTX 或远程网页发布控制命令。
 - `state` 或 `status`：ESP32 发布在线状态、离线状态和命令回执。
 
 ESP32 通常通过普通 MQTT/TCP 连接 Broker。浏览器不能直接使用普通 MQTT/TCP，因此浏览器会使用 MQTT over WebSocket 连接 Broker。两条路在 Broker 内汇合，所以 ESP32 和电脑不需要连接同一个 WiFi：
@@ -62,7 +62,7 @@ OLED 应显示 `WiFi: CONNECTED`、IP 和 RSSI。
 
 ## 当前阶段：在 MQTTX 中接收 ESP32 遥测
 
-ESP32 当前连接公共开发 Broker `test.mosquitto.org:1883`，不要求电脑与 ESP32 在同一个 WiFi。
+ESP32 当前通过带证书校验的 MQTT/TLS 连接公共开发 Broker `broker.emqx.io:8883`，不要求电脑与 ESP32 在同一个 WiFi。当前开发网络阻断了未加密的 1883 端口，因此使用 8883。
 
 ### `test_1` 能不能用
 
@@ -73,11 +73,11 @@ ESP32 当前连接公共开发 Broker `test.mosquitto.org:1883`，不要求电�
 | 字段 | 填写内容 |
 |---|---|
 | Name | `desktop-env-sentinel-dev` |
-| Host | `test.mosquitto.org` |
-| Port | `1883` |
-| Protocol | `mqtt://` |
+| Host | `broker.emqx.io` |
+| Port | `8883` |
+| Protocol | `mqtts://` |
 | Username / Password | 留空 |
-| SSL/TLS | 关闭 |
+| SSL/TLS | 开启，使用系统 CA 校验证书 |
 
 连接成功后，新建订阅：
 
@@ -91,6 +91,8 @@ learn/desktop-env-sentinel-01a2b1f1/#
 - `.../status`：保留的在线状态；ESP32 异常掉线后由 Broker 发布离线状态。
 - `.../event`：告警进入、解除、确认或静音变化时发布的事件。
 
-当前未接 SHT30，因此遥测中的 `temperature` 和 `humidity` 为 `null`；`light` 是光敏模块的真实相对百分比。
+当前 SHT30 已接入，遥测中的 `temperature`、`humidity` 为真实读数；`light` 是反相修正后的相对光照百分比。
+
+订阅命令和查看回执的完整格式见 `docs/MQTT_COMMANDS.md`。
 
 公共 Broker 没有隐私保护，只用于开发验证，不发送密码、个人位置等敏感数据。
